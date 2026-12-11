@@ -79,6 +79,9 @@
   },
   "type": "module",
   "engines": {
-    "node": ">=22.12"
+    "node": "22.x"
+  },
+  "overrides": {
+    "effect": "^3.22.6"
   }
 }
