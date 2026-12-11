@@ -6,6 +6,8 @@ A local-first personal AI workspace. The first module is an **exam preparation a
 - **AI:** Google Gemini Developer API, **free tier only** (`gemini-3.8-flash`), with a deterministic mock provider. No paid fallback exists.
 - **Principle:** deterministic application logic, source-grounded AI reasoning, persistent knowledge, controlled agent execution, portable infrastructure.
 
+**Full guide:** [docs/PROJECT_GUIDE.md](docs/PROJECT_GUIDE.md) covers usage, configuration, architecture, deployment and operations.
+
 ## Quick start (Windows/macOS/Linux, no Docker needed)
 
 ```bash
