@@ -1,0 +1,27 @@
+{
+  "description": "Syllabus documents (Markdown) and the subjects/topics a careful human would extract.",
+  "cases": [
+    {
+      "name": "headings with weights",
+      "markdown": "# Physics Paper 1\n\n## Mechanics (40%)\n\n### Kinematics\n### Dynamics\n### Work and energy\n\n## Waves (30%)\n\n### Sound\n### Light\n\n## Electricity (30%)\n\n### Circuits\n### Magnetism\n",
+      "expect": {
+        "Mechanics": ["Kinematics", "Dynamics", "Work and energy"],
+        "Waves": ["Sound", "Light"],
+        "Electricity": ["Circuits", "Magnetism"]
+      }
+    },
+    {
+      "name": "headings with bullet topics",
+      "markdown": "# Biology syllabus\n\n## Cells\n\n- Cell structure\n- Transport across membranes\n- Cell division\n\n## Genetics\n\n- DNA and genes\n- Inheritance\n",
+      "expect": {
+        "Cells": ["Cell structure", "Transport across membranes", "Cell division"],
+        "Genetics": ["DNA and genes", "Inheritance"]
+      }
+    },
+    {
+      "name": "numbered list without headings",
+      "markdown": "1. Algebra\n2. Geometry\n3. Probability\n4. Statistics\n",
+      "expect": { "*": ["Algebra", "Geometry", "Probability", "Statistics"] }
+    }
+  ]
+}

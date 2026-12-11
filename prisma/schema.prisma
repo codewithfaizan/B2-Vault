@@ -1,0 +1,796 @@
+// Personal AI Workspace — relational model.
+// Conventions: UUID string ids, every user-owned row carries userId (ownership predicate),
+// cascades follow ownership, study dates are DATE, roadmap versions are immutable.
+// Raw-SQL additions (generated tsvector, CHECK constraints) live in the migration files.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ───────────────────────────── Enums ─────────────────────────────
+
+enum ExamStatus {
+  ACTIVE
+  COMPLETED
+  ARCHIVED
+}
+
+enum TopicSource {
+  MANUAL
+  EXTRACTED
+  AI_SUGGESTED
+}
+
+enum DocumentKind {
+  SYLLABUS
+  TEXTBOOK
+  PAST_PAPER
+  NOTES
+  OTHER
+}
+
+enum DocumentStatus {
+  QUEUED
+  PROCESSING
+  READY
+  FAILED
+  NEEDS_OCR
+  ENCRYPTED
+  UNSUPPORTED
+}
+
+enum PlanVersionReason {
+  INITIAL
+  REGENERATED
+  ADAPTED
+  DATE_CHANGED
+}
+
+enum Feasibility {
+  FEASIBLE
+  TIGHT
+  INFEASIBLE
+}
+
+enum TaskKind {
+  LEARN
+  PRACTICE
+  REVISE
+  MOCK_EXAM
+}
+
+enum TaskStatus {
+  PENDING
+  DONE
+  SKIPPED
+}
+
+enum SessionStatus {
+  ACTIVE
+  COMPLETED
+  ABANDONED
+}
+
+enum AssessmentOrigin {
+  MANUAL
+  DETERMINISTIC
+  AI
+}
+
+enum AssessmentStatus {
+  READY
+  SUBMITTED
+  EVALUATED
+}
+
+enum QuestionType {
+  MCQ
+  SHORT
+  LONG
+}
+
+enum EvaluationMethod {
+  DETERMINISTIC
+  AI
+  SELF
+  NONE
+}
+
+enum AttemptStatus {
+  EVALUATED
+  NEEDS_SELF_EVALUATION
+  EVALUATION_FAILED
+}
+
+enum ProgressSource {
+  ASSESSMENT
+  STUDY_SESSION
+  MANUAL
+}
+
+enum AIRequestStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  REJECTED
+}
+
+enum JobStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+}
+
+enum StepStatus {
+  RUNNING
+  SUCCEEDED
+  FAILED
+}
+
+enum ActorType {
+  USER
+  SYSTEM
+  AGENT
+}
+
+enum NoteSource {
+  MANUAL
+  GENERATED
+  IMPORTED
+}
+
+enum MemoryCategory {
+  USER_PREFERENCE
+  LEARNING_PROFILE
+  LEARNING_HISTORY
+  PROJECT_CONTEXT
+  AGENT_HISTORY
+}
+
+enum ChatRole {
+  USER
+  ASSISTANT
+}
+
+enum MessageStatus {
+  COMPLETE
+  INTERRUPTED
+  FAILED
+}
+
+// ───────────────────────────── Identity ─────────────────────────────
+
+model User {
+  id               String    @id @default(uuid())
+  email            String    @unique
+  passwordHash     String
+  displayName      String
+  aiConsentAt      DateTime? @db.Timestamptz(3)
+  aiConsentVersion String?
+  createdAt        DateTime  @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @db.Timestamptz(3)
+
+  profile       LearnerProfile?
+  sessions      Session[]
+  exams         Exam[]
+  documents     Document[]
+  aiRequests    AIRequest[]
+  jobs          AgentJob[]
+  auditEvents   AuditEvent[]
+  notes         Note[]
+  memoryItems   MemoryItem[]
+  chatThreads   ChatThread[]
+  studySessions StudySession[]
+  vaultFiles    VaultFile[]
+}
+
+model Session {
+  id         String   @id @default(uuid())
+  userId     String
+  tokenHash  String   @unique
+  expiresAt  DateTime @db.Timestamptz(3)
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+  lastUsedAt DateTime @default(now()) @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model LearnerProfile {
+  id                      String   @id @default(uuid())
+  userId                  String   @unique
+  timezone                String   @default("UTC")
+  // Minutes available per weekday, index 0 = Sunday … 6 = Saturday.
+  weekdayMinutes          Int[]    @default([60, 90, 90, 90, 90, 90, 60])
+  preferredSessionMinutes Int      @default(45)
+  goals                   String   @default("")
+  createdAt               DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt               DateTime @updatedAt @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ───────────────────────────── Exams & syllabus ─────────────────────────────
+
+model Exam {
+  id             String     @id @default(uuid())
+  userId         String
+  name           String
+  description    String     @default("")
+  targetDate     DateTime   @db.Date
+  status         ExamStatus @default(ACTIVE)
+  // Optional per-exam availability override (7 entries); empty = use LearnerProfile.
+  weekdayMinutes Int[]      @default([])
+  version        Int        @default(1)
+  createdAt      DateTime   @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime   @updatedAt @db.Timestamptz(3)
+
+  user          User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  subjects      Subject[]
+  topics        SyllabusTopic[]
+  documents     Document[]
+  plan          StudyPlan?
+  assessments   Assessment[]
+  progress      ProgressRecord[]
+  studySessions StudySession[]
+  chatThreads   ChatThread[]
+  notes         Note[]
+
+  @@unique([userId, name])
+  @@index([userId, status])
+}
+
+model Subject {
+  id             String   @id @default(uuid())
+  userId         String
+  examId         String
+  name           String
+  // Official weightage as a percentage (0–100) when the syllabus states one.
+  officialWeight Float?
+  position       Int      @default(0)
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @db.Timestamptz(3)
+
+  exam   Exam            @relation(fields: [examId], references: [id], onDelete: Cascade)
+  topics SyllabusTopic[]
+
+  @@unique([examId, name])
+  @@index([userId])
+}
+
+model SyllabusTopic {
+  id                 String      @id @default(uuid())
+  userId             String
+  examId             String
+  subjectId          String
+  parentId           String?
+  // parentId ?? "" — lets the unique constraint treat top-level topics as siblings.
+  parentKey          String      @default("")
+  title              String
+  normalizedTitle    String
+  description        String      @default("")
+  learningObjectives String[]    @default([])
+  officialWeight     Float?
+  estimatedMinutes   Int         @default(60)
+  difficulty         Int         @default(3)
+  position           Int         @default(0)
+  source             TopicSource @default(MANUAL)
+  mastery            Float       @default(0)
+  masteryUpdatedAt   DateTime?   @db.Timestamptz(3)
+  createdAt          DateTime    @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime    @updatedAt @db.Timestamptz(3)
+
+  subject       Subject             @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  exam          Exam                @relation(fields: [examId], references: [id], onDelete: Cascade)
+  parent        SyllabusTopic?      @relation("TopicTree", fields: [parentId], references: [id], onDelete: Cascade)
+  children      SyllabusTopic[]     @relation("TopicTree")
+  prerequisites TopicPrerequisite[] @relation("TopicRequires")
+  dependents    TopicPrerequisite[] @relation("TopicRequiredBy")
+  tasks         StudyTask[]
+  questions     Question[]
+  progress      ProgressRecord[]
+  studySessions StudySession[]
+  notes         Note[]
+
+  @@unique([subjectId, parentKey, normalizedTitle])
+  @@index([examId])
+  @@index([userId])
+}
+
+model TopicPrerequisite {
+  topicId        String
+  prerequisiteId String
+  userId         String
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+
+  topic        SyllabusTopic @relation("TopicRequires", fields: [topicId], references: [id], onDelete: Cascade)
+  prerequisite SyllabusTopic @relation("TopicRequiredBy", fields: [prerequisiteId], references: [id], onDelete: Cascade)
+
+  @@id([topicId, prerequisiteId])
+  @@index([prerequisiteId])
+  @@index([userId])
+}
+
+// ───────────────────────────── Documents & retrieval ─────────────────────────────
+
+model Document {
+  id               String         @id @default(uuid())
+  userId           String
+  examId           String?
+  kind             DocumentKind   @default(OTHER)
+  title            String
+  originalFilename String
+  mimeType         String
+  sizeBytes        Int
+  contentHash      String
+  storageKey       String         @unique
+  status           DocumentStatus @default(QUEUED)
+  errorCode        String?
+  errorMessage     String?
+  pageCount        Int?
+  chunkCount       Int            @default(0)
+  charCount        Int            @default(0)
+  parserVersion    String?
+  // Small, bounded metadata (PDF info dictionary, Markdown front matter keys).
+  metadata         Json           @default("{}")
+  processedAt      DateTime?      @db.Timestamptz(3)
+  createdAt        DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt        DateTime       @updatedAt @db.Timestamptz(3)
+
+  user   User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  exam   Exam?           @relation(fields: [examId], references: [id], onDelete: SetNull)
+  chunks DocumentChunk[]
+
+  @@unique([userId, contentHash])
+  @@index([userId, status])
+  @@index([examId])
+}
+
+model DocumentChunk {
+  id          String                   @id @default(uuid())
+  documentId  String
+  userId      String
+  ordinal     Int
+  pageStart   Int?
+  pageEnd     Int?
+  headingPath String                   @default("")
+  text        String
+  charCount   Int
+  contentHash String
+  // GENERATED ALWAYS AS (...) STORED — created in migration SQL; the dbgenerated() text mirrors
+  // pg_get_expr() so migrate diff reports no drift. Never written by the application.
+  search      Unsupported("tsvector")? @default(dbgenerated("((setweight(to_tsvector('english'::regconfig, COALESCE(\"headingPath\", ''::text)), 'A'::\"char\") || setweight(to_tsvector('english'::regconfig, COALESCE(text, ''::text)), 'B'::\"char\")) || setweight(to_tsvector('simple'::regconfig, COALESCE(text, ''::text)), 'D'::\"char\"))"))
+  createdAt   DateTime                 @default(now()) @db.Timestamptz(3)
+
+  document Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId, ordinal])
+  @@index([userId])
+  @@index([search], type: Gin)
+}
+
+// ───────────────────────────── Planning ─────────────────────────────
+
+model StudyPlan {
+  id              String   @id @default(uuid())
+  userId          String
+  examId          String   @unique
+  activeVersionId String?  @unique
+  createdAt       DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(3)
+
+  exam          Exam               @relation(fields: [examId], references: [id], onDelete: Cascade)
+  activeVersion StudyPlanVersion?  @relation("ActiveVersion", fields: [activeVersionId], references: [id], onDelete: SetNull)
+  versions      StudyPlanVersion[] @relation("PlanVersions")
+
+  @@index([userId])
+}
+
+/// Immutable once created (content columns are never updated). `aiExplanation`
+/// is an optional annotation that does not change the schedule.
+model StudyPlanVersion {
+  id                  String            @id @default(uuid())
+  planId              String
+  userId              String
+  versionNumber       Int
+  reason              PlanVersionReason
+  inputHash           String
+  plannerVersion      String
+  startDate           DateTime          @db.Date
+  targetDate          DateTime          @db.Date
+  feasibility         Feasibility
+  requiredMinutes     Int
+  availableMinutes    Int
+  scheduledMinutes    Int
+  summary             String
+  warnings            Json              @default("[]")
+  unscheduledTopicIds String[]          @default([])
+  inputSnapshot       Json
+  aiExplanation       String?
+  createdAt           DateTime          @default(now()) @db.Timestamptz(3)
+
+  plan      StudyPlan   @relation("PlanVersions", fields: [planId], references: [id], onDelete: Cascade)
+  activeFor StudyPlan?  @relation("ActiveVersion")
+  tasks     StudyTask[]
+
+  @@unique([planId, versionNumber])
+  @@unique([planId, inputHash])
+  @@index([userId])
+}
+
+model StudyTask {
+  id             String     @id @default(uuid())
+  versionId      String
+  userId         String
+  topicId        String?
+  scheduledDate  DateTime   @db.Date
+  kind           TaskKind
+  plannedMinutes Int
+  position       Int
+  title          String
+  rationale      String     @default("")
+  status         TaskStatus @default(PENDING)
+  completedAt    DateTime?  @db.Timestamptz(3)
+  actualMinutes  Int?
+
+  version  StudyPlanVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  topic    SyllabusTopic?   @relation(fields: [topicId], references: [id], onDelete: SetNull)
+  sessions StudySession[]
+
+  @@unique([versionId, position])
+  @@index([userId, scheduledDate])
+  @@index([versionId, scheduledDate])
+}
+
+model StudySession {
+  id              String        @id @default(uuid())
+  userId          String
+  examId          String?
+  topicId         String?
+  taskId          String?
+  status          SessionStatus @default(ACTIVE)
+  startedAt       DateTime      @default(now()) @db.Timestamptz(3)
+  endedAt         DateTime?     @db.Timestamptz(3)
+  durationMinutes Int?
+  focusRating     Int?
+  notes           String        @default("")
+  createdAt       DateTime      @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime      @updatedAt @db.Timestamptz(3)
+
+  user  User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  exam  Exam?          @relation(fields: [examId], references: [id], onDelete: SetNull)
+  topic SyllabusTopic? @relation(fields: [topicId], references: [id], onDelete: SetNull)
+  task  StudyTask?     @relation(fields: [taskId], references: [id], onDelete: SetNull)
+
+  @@index([userId, startedAt])
+}
+
+// ───────────────────────────── Assessments & progress ─────────────────────────────
+
+model Assessment {
+  id              String           @id @default(uuid())
+  userId          String
+  examId          String
+  title           String
+  origin          AssessmentOrigin
+  status          AssessmentStatus @default(READY)
+  promptVersion   String?
+  aiRequestId     String?
+  idempotencyKey  String?
+  submissionCount Int              @default(0)
+  lastScore       Float?
+  lastMaxScore    Float?
+  createdAt       DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime         @updatedAt @db.Timestamptz(3)
+  submittedAt     DateTime?        @db.Timestamptz(3)
+
+  exam      Exam       @relation(fields: [examId], references: [id], onDelete: Cascade)
+  questions Question[]
+  attempts  Attempt[]
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, examId])
+}
+
+model Question {
+  id                 String       @id @default(uuid())
+  assessmentId       String
+  userId             String
+  topicId            String?
+  type               QuestionType
+  prompt             String
+  options            String[]     @default([])
+  correctOptionIndex Int?
+  modelAnswer        String       @default("")
+  // [{ id, description, points }]
+  rubric             Json         @default("[]")
+  rubricVersion      String       @default("rubric-v1")
+  maxPoints          Float
+  position           Int
+  sourceChunkIds     String[]     @default([])
+
+  assessment Assessment     @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  topic      SyllabusTopic? @relation(fields: [topicId], references: [id], onDelete: SetNull)
+  attempts   Attempt[]
+
+  @@unique([assessmentId, position])
+}
+
+model Attempt {
+  id                  String           @id @default(uuid())
+  questionId          String
+  assessmentId        String
+  userId              String
+  attemptNumber       Int
+  response            String           @default("")
+  selectedOptionIndex Int?
+  status              AttemptStatus
+  evaluationMethod    EvaluationMethod
+  score               Float?
+  maxScore            Float
+  feedback            String           @default("")
+  // [{ criterionId, points, comment }]
+  criteriaScores      Json             @default("[]")
+  rubricVersion       String
+  evaluatorVersion    String?
+  // [{ chunkId, documentId, page }]
+  sourceContext       Json             @default("[]")
+  aiRequestId         String?
+  createdAt           DateTime         @default(now()) @db.Timestamptz(3)
+  evaluatedAt         DateTime?        @db.Timestamptz(3)
+
+  question   Question   @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  assessment Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+
+  @@unique([questionId, attemptNumber])
+  @@index([userId, createdAt])
+  @@index([assessmentId, attemptNumber])
+}
+
+/// Append-only mastery history. Current mastery is cached on SyllabusTopic.mastery.
+model ProgressRecord {
+  id            String         @id @default(uuid())
+  userId        String
+  examId        String
+  topicId       String
+  source        ProgressSource
+  masteryBefore Float
+  masteryAfter  Float
+  scoreRatio    Float?
+  referenceId   String?
+  note          String         @default("")
+  createdAt     DateTime       @default(now()) @db.Timestamptz(3)
+
+  topic SyllabusTopic @relation(fields: [topicId], references: [id], onDelete: Cascade)
+  exam  Exam          @relation(fields: [examId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([topicId, createdAt])
+}
+
+// ───────────────────────────── AI accounting ─────────────────────────────
+
+/// One row per AI operation. Never stores raw prompts. `result` holds the validated
+/// structured output of deduplicable operations only.
+model AIRequest {
+  id            String          @id @default(uuid())
+  userId        String?
+  operation     String
+  provider      String
+  model         String
+  promptVersion String
+  status        AIRequestStatus @default(PENDING)
+  errorCode     String?
+  dedupeKey     String?
+  inputChars    Int             @default(0)
+  latencyMs     Int?
+  result        Json?
+  createdAt     DateTime        @default(now()) @db.Timestamptz(3)
+  completedAt   DateTime?       @db.Timestamptz(3)
+
+  user  User?          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  usage AIUsageEvent[]
+
+  @@index([userId, createdAt])
+  @@index([createdAt])
+  @@index([dedupeKey, status])
+}
+
+model AIUsageEvent {
+  id            String   @id @default(uuid())
+  aiRequestId   String
+  userId        String?
+  provider      String
+  model         String
+  inputTokens   Int      @default(0)
+  outputTokens  Int      @default(0)
+  thoughtTokens Int      @default(0)
+  totalTokens   Int      @default(0)
+  createdAt     DateTime @default(now()) @db.Timestamptz(3)
+
+  request AIRequest @relation(fields: [aiRequestId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+// ───────────────────────────── Jobs & agent ─────────────────────────────
+
+model AgentJob {
+  id                String    @id @default(uuid())
+  userId            String
+  type              String
+  status            JobStatus @default(QUEUED)
+  idempotencyKey    String
+  input             Json
+  output            Json?
+  checkpoint        Json      @default("{}")
+  attempts          Int       @default(0)
+  maxAttempts       Int       @default(3)
+  runAfter          DateTime  @default(now()) @db.Timestamptz(3)
+  lockedBy          String?
+  lockedUntil       DateTime? @db.Timestamptz(3)
+  cancelRequestedAt DateTime? @db.Timestamptz(3)
+  errorCode         String?
+  errorMessage      String?
+  createdAt         DateTime  @default(now()) @db.Timestamptz(3)
+  startedAt         DateTime? @db.Timestamptz(3)
+  finishedAt        DateTime? @db.Timestamptz(3)
+  updatedAt         DateTime  @updatedAt @db.Timestamptz(3)
+
+  user  User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  steps AgentJobStep[]
+
+  @@unique([userId, idempotencyKey])
+  @@index([status, runAfter])
+  @@index([userId, createdAt])
+}
+
+model AgentJobStep {
+  id           String     @id @default(uuid())
+  jobId        String
+  sequence     Int
+  name         String
+  attempt      Int
+  status       StepStatus
+  output       Json?
+  errorCode    String?
+  errorMessage String?
+  startedAt    DateTime   @default(now()) @db.Timestamptz(3)
+  finishedAt   DateTime?  @db.Timestamptz(3)
+
+  job AgentJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@unique([jobId, sequence, attempt])
+  @@index([jobId])
+}
+
+model AuditEvent {
+  id           String    @id @default(uuid())
+  userId       String?
+  actorType    ActorType
+  action       String
+  resourceType String?
+  resourceId   String?
+  // Non-sensitive lookup key, e.g. sha256(email) for login throttling.
+  subjectKey   String?
+  metadata     Json      @default("{}")
+  createdAt    DateTime  @default(now()) @db.Timestamptz(3)
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([action, subjectKey, createdAt])
+}
+
+// ───────────────────────────── Notes, memory, chat ─────────────────────────────
+
+model Note {
+  id          String     @id @default(uuid())
+  userId      String
+  examId      String?
+  topicId     String?
+  title       String
+  slug        String
+  body        String
+  frontmatter Json       @default("{}")
+  source      NoteSource
+  version     Int        @default(1)
+  contentHash String
+  createdAt   DateTime   @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime   @updatedAt @db.Timestamptz(3)
+
+  user     User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  exam     Exam?          @relation(fields: [examId], references: [id], onDelete: SetNull)
+  topic    SyllabusTopic? @relation(fields: [topicId], references: [id], onDelete: SetNull)
+  versions NoteVersion[]
+
+  @@unique([userId, slug])
+  @@index([userId, updatedAt])
+}
+
+model NoteVersion {
+  id          String   @id @default(uuid())
+  noteId      String
+  userId      String
+  version     Int
+  title       String
+  body        String
+  frontmatter Json     @default("{}")
+  contentHash String
+  createdAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  note Note @relation(fields: [noteId], references: [id], onDelete: Cascade)
+
+  @@unique([noteId, version])
+}
+
+/// Tracks files written to a local Obsidian vault so manual edits are detected, never overwritten.
+model VaultFile {
+  id              String   @id @default(uuid())
+  userId          String
+  relativePath    String
+  lastWrittenHash String
+  lastWrittenAt   DateTime @default(now()) @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, relativePath])
+}
+
+model MemoryItem {
+  id        String         @id @default(uuid())
+  userId    String
+  category  MemoryCategory
+  key       String
+  value     String
+  source    ActorType      @default(USER)
+  createdAt DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime       @updatedAt @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, category, key])
+}
+
+model ChatThread {
+  id        String   @id @default(uuid())
+  userId    String
+  examId    String?
+  title     String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+
+  user     User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  exam     Exam?         @relation(fields: [examId], references: [id], onDelete: SetNull)
+  messages ChatMessage[]
+
+  @@index([userId, updatedAt])
+}
+
+model ChatMessage {
+  id           String        @id @default(uuid())
+  threadId     String
+  userId       String
+  role         ChatRole
+  content      String
+  // [{ marker, chunkId, documentId, documentTitle, pageStart, pageEnd, headingPath }]
+  citations    Json          @default("[]")
+  status       MessageStatus @default(COMPLETE)
+  // { coverage, invalidMarkers, insufficientContext }
+  groundedness Json?
+  aiRequestId  String?
+  createdAt    DateTime      @default(now()) @db.Timestamptz(3)
+
+  thread ChatThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+
+  @@index([threadId, createdAt])
+}

@@ -1,0 +1,23 @@
+name: Preview job drain (fallback scheduler)
+
+# Vercel Hobby crons run at most daily. Interactive requests already drain jobs via after();
+# this optional schedule recovers jobs left behind by killed invocations.
+# Enable by setting repository variable PREVIEW_DRAIN_URL and secret PREVIEW_CRON_SECRET.
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  drain:
+    if: vars.PREVIEW_DRAIN_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Trigger bounded drain
+        run: |
+          curl --fail --silent --show-error --max-time 90 \
+            -X POST "${{ vars.PREVIEW_DRAIN_URL }}" \
+            -H "Authorization: Bearer ${{ secrets.PREVIEW_CRON_SECRET }}"

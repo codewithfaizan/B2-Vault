@@ -1,0 +1,24 @@
+{
+  "description": "Questions over tests/evals/datasets/corpus. `expect` names the document and heading that answers the question; `null` means the corpus does not cover it and the assistant must say so.",
+  "cases": [
+    { "q": "What does entropy measure?", "expect": { "doc": "thermodynamics", "heading": "Entropy" } },
+    { "q": "What limits the efficiency of a heat engine?", "expect": { "doc": "thermodynamics", "heading": "Heat engines" } },
+    { "q": "State the first law of thermodynamics about internal energy", "expect": { "doc": "thermodynamics", "heading": "First law" } },
+    { "q": "Does boiling change the temperature? latent heat", "expect": { "doc": "thermodynamics", "heading": "Phase transitions" } },
+    { "q": "Which organelle produces ATP?", "expect": { "doc": "cell-biology", "heading": "Mitochondria" } },
+    { "q": "How do chloroplasts make glucose?", "expect": { "doc": "cell-biology", "heading": "Photosynthesis" } },
+    { "q": "Difference between mitosis and meiosis", "expect": { "doc": "cell-biology", "heading": "Cell division" } },
+    { "q": "How do temperature and pH affect enzymes?", "expect": { "doc": "cell-biology", "heading": "Enzymes" } },
+    { "q": "What is the simplest alkane?", "expect": { "doc": "organic-chemistry", "heading": "Alkanes" } },
+    { "q": "Which functional group do alcohols contain?", "expect": { "doc": "organic-chemistry", "heading": "Functional groups" } },
+    { "q": "What are structural isomers and stereoisomers?", "expect": { "doc": "organic-chemistry", "heading": "Isomerism" } },
+    { "q": "How is polyethylene made from monomers?", "expect": { "doc": "organic-chemistry", "heading": "Polymers" } },
+    { "q": "Where did the Industrial Revolution begin?", "expect": { "doc": "world-history", "heading": "Industrial Revolution" } },
+    { "q": "When was the storming of the Bastille?", "expect": { "doc": "world-history", "heading": "French Revolution" } },
+    { "q": "When did the Berlin Wall fall?", "expect": { "doc": "world-history", "heading": "Cold War" } },
+    { "q": "What is the capital of Peru?", "expect": null },
+    { "q": "Explain quantum chromodynamics gluons", "expect": null },
+    { "q": "Who wrote Hamlet?", "expect": null },
+    { "q": "How do I bake sourdough bread?", "expect": null }
+  ]
+}

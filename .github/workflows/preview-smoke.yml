@@ -1,0 +1,25 @@
+name: Preview smoke tests
+
+# Runs after Vercel reports a successful deployment (Vercel GitHub integration).
+on:
+  deployment_status:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    if: github.event.deployment_status.state == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --ignore-scripts
+      - name: Smoke test deployed preview
+        run: npx tsx infra/scripts/smoke-test.ts
+        env:
+          SMOKE_BASE_URL: ${{ github.event.deployment_status.environment_url || github.event.deployment_status.target_url }}
+          # Optional: Vercel "Protection Bypass for Automation" secret if Deployment Protection is on.
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}

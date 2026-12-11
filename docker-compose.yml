@@ -1,0 +1,67 @@
+# Local stack for machines with Docker (alternative to `npm run db:local`).
+#   docker compose up -d postgres          # database only (use with `npm run dev` on the host)
+#   docker compose --profile app up --build  # database + migrations + web + worker
+# Host DATABASE_URL for the database-only mode: postgresql://paw:paw@localhost:54320/paw_local
+
+x-app-env: &app-env
+  APP_ENV: local
+  APP_URL: http://localhost:3000
+  DATABASE_URL: postgresql://paw:paw@postgres:5432/paw_local
+  STORAGE_DRIVER: local
+  STORAGE_LOCAL_DIR: /app/.data/uploads
+  JOBS_MODE: worker
+  AI_PROVIDER: ${AI_PROVIDER:-mock}
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.8-flash}
+  AI_BILLING_MODE: free_only
+  LOG_LEVEL: info
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: paw
+      POSTGRES_PASSWORD: paw
+      POSTGRES_DB: paw_local
+    ports:
+      - "54320:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U paw -d paw_local"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    profiles: ["app"]
+    build: { context: ., dockerfile: infra/docker/Dockerfile, target: build }
+    command: ["npx", "prisma", "migrate", "deploy"]
+    environment: *app-env
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  web:
+    profiles: ["app"]
+    build: { context: ., dockerfile: infra/docker/Dockerfile }
+    environment: *app-env
+    ports:
+      - "3000:3000"
+    volumes:
+      - uploads:/app/.data/uploads
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  worker:
+    profiles: ["app"]
+    build: { context: ., dockerfile: infra/docker/Dockerfile }
+    command: ["npm", "run", "worker:start"]
+    environment: *app-env
+    volumes:
+      - uploads:/app/.data/uploads # shared with web (local storage driver)
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+volumes:
+  pgdata:
+  uploads:

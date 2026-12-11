@@ -1,0 +1,127 @@
+name: Release
+
+# Push a tag like v0.2.0 to cut a release. Nothing is published unless every gate passes:
+# lint/type/unit/contract/integration, evals (thresholds), production build + bundle scan,
+# browser E2E, dependency audit + secret scan. Ordinary CI never talks to Gemini.
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  AI_PROVIDER: mock
+  APP_ENV: test
+  NEXT_TELEMETRY_DISABLED: "1"
+
+jobs:
+  verify:
+    name: Verify + evals
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Tag matches package.json version
+        run: test "v$(node -p "require('./package.json').version")" = "${GITHUB_REF_NAME}"
+      - run: npm run verify
+      - run: npm run test:evals
+      - uses: actions/upload-artifact@v4
+        with: { name: eval-results, path: eval-results, retention-days: 90 }
+
+  e2e:
+    name: Build + E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run build
+        env: { DATABASE_URL: "postgresql://build:build@localhost:5432/build" }
+      - run: npx tsx infra/scripts/scan-client-bundle.ts
+      - run: npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with: { name: playwright-report, path: playwright-report, retention-days: 14 }
+
+  security:
+    name: Audit + secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm audit --omit=dev --audit-level=high
+      - run: npx tsx infra/scripts/scan-secrets.ts
+
+  image:
+    name: Container image
+    needs: [verify, e2e, security]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: infra/docker/Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  github-release:
+    name: GitHub release
+    needs: [image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: eval-results, path: eval-results }
+      - name: Create release with eval reports attached
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "Container image: \`ghcr.io/${GITHUB_REPOSITORY}:${GITHUB_REF_NAME#v}\`"
+            echo
+            echo "Deployment options and upgrade steps: docs/deployment/deployment-options.md"
+            echo
+            echo "## Eval results (mock provider)"
+            for f in eval-results/*.json; do
+              node -e 'const r=require("./"+process.argv[1]);console.log(`\n**${r.suite}** (${r.cases} cases)\n`);for(const m of r.metrics)console.log(`- ${m.value>=m.threshold?"✅":"❌"} ${m.name}: ${m.value.toFixed(3)} (min ${m.threshold})`)' "$f"
+            done
+          } > notes.md
+          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file notes.md --generate-notes eval-results/*.json
